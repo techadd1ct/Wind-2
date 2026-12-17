@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Wind overlay</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:15px/1.4 system-ui,-apple-system,Roboto,sans-serif;background:#000;color:#fff}
+#map{position:fixed;inset:0}
+.wind{position:relative;width:220px;height:220px}
+.wind svg{position:absolute;inset:0;filter:drop-shadow(0 2px 4px rgba(0,0,0,.6))}
+.wind .lbl{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(10,14,20,.8);border-radius:12px;
+ padding:6px 10px;text-align:center;white-space:nowrap;font-weight:800;font-size:26px;line-height:1}
+.wind .lbl small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:3px}
+#bar{position:fixed;z-index:500;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:8px}
+button{flex:1;min-height:46px;border:0;border-radius:12px;font:600 15px system-ui,sans-serif;background:rgba(10,14,20,.8);color:#fff}
+#msg{position:fixed;z-index:500;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(0,0,0,.75);padding:6px 12px;border-radius:10px;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="msg"></div>
+<div id="bar">
+ <button id="locate">My location</button>
+ <button id="refresh">Refresh</button>
+ <button id="units">mph</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const START=[29.5136,-95.0886];
+const map=L.map('map',{zoomControl:false}).setView(START,16);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+ {maxZoom:19,attribution:'Imagery © Esri · Wind: Open-Meteo'}).addTo(map);
+let wind=null,unit='mph',here=START;
+const $=id=>document.getElementById(id);
+const NAMES=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const card=d=>NAMES[Math.round(d/22.5)%16];
+const conv=v=>unit==='mph'?v:unit==='kn'?v*0.868976:v*0.44704;
+const fmt=v=>conv(v).toFixed(unit==='ms'?1:0);
+const flash=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(m.t);m.t=setTimeout(()=>m.style.display='none',2500)};
+const col=s=>s<8?'#2ecc71':s<15?'#f1c40f':s<25?'#ff8c1a':'#ff3b30';
+const marker=L.marker(START,{interactive:false}).addTo(map);
+function draw(){
+ const lbl=unit==='ms'?'m/s':unit;
+ let html='<div class="wind">';
+ if(wind){
+  const rot=(wind.dir+180)%360,c=col(wind.spd);
+  html+=`<svg viewBox="-110 -110 220 220"><g transform="rotate(${rot})"><path d="M0,-104 L26,-62 L9,-62 L9,100 L-9,100 L-9,-62 L-26,-62 Z" fill="${c}" stroke="#000" stroke-opacity=".5" stroke-width="3"/></g></svg><div class="lbl">${fmt(wind.spd)} ${lbl}<small>from ${card(wind.dir)} · gust ${fmt(wind.gust)}</small></div>`;
+ }else html+='<div class="lbl"><small>Loading wind…</small></div>';
+ marker.setIcon(L.divIcon({className:'',html:html+'</div>',iconSize:[220,220],iconAnchor:[110,110]}));
+}
+async function load(lat,lon){
+ here=[lat,lon];marker.setLatLng(here);wind=null;draw();
+ try{
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=mph`);
+  if(!r.ok)throw 0;
+  const c=(await r.json()).current;
+  wind={spd:c.wind_speed_10m,dir:c.wind_direction_10m,gust:c.wind_gusts_10m};
+  draw();
+ }catch(e){flash('Could not load wind — tap Refresh');}
+}
+map.on('click',e=>load(e.latlng.lat,e.latlng.lng));
+$('refresh').onclick=()=>load(...here);
+$('units').onclick=()=>{unit=unit==='mph'?'kn':unit==='kn'?'ms':'mph';$('units').textContent=unit==='ms'?'m/s':unit;draw()};
+$('locate').onclick=()=>{
+ if(!navigator.geolocation)return flash('Location not available');
+ flash('Finding you…');
+ navigator.geolocation.getCurrentPosition(
+  p=>{const ll=[p.coords.latitude,p.coords.longitude];map.setView(ll,17);load(...ll)},
+  ()=>flash('Location blocked — tap the map instead'),{enableHighAccuracy:true,timeout:10000});
+};
+setInterval(()=>load(...here),300000);
+load(...START);
+}
+</script>
+</body>
+</html>
